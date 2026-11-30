@@ -35,6 +35,7 @@ func DefaultPolicyPlugins() fx.Option {
 		provideSignaturePolicy(),
 		provideVulnPolicy(),
 		provideFreshnessPolicy(),
+		provideFreezeWindowPolicy(),
 		ProvideRegexPolicy(RegexPolicyConfig{
 			PolicyName: "no-wip-commits",
 			Field:      func(a domain.ArtifactRecord) string { return string(a.CommitSHA) },
