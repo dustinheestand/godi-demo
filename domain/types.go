@@ -31,7 +31,11 @@ type AuthorProfile struct {
 	SecurityTrained bool
 }
 
-// TrustLevel is derived from AuthorProfile and determines policy strictness.
+// AuthorRiskScore is a 0–100 risk score derived from AuthorProfile
+// (0 = lowest risk, 100 = highest risk).
+type AuthorRiskScore int
+
+// TrustLevel is derived from AuthorRiskScore and determines policy strictness.
 type TrustLevel int
 
 const (

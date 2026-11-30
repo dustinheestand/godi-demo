@@ -14,8 +14,8 @@ import (
 )
 
 type authorTrustController struct {
-	profile    domain.AuthorProfile
-	profileErr error
+	risk    domain.AuthorRiskScore
+	riskErr error
 }
 
 func setUpAuthorTrust(t *testing.T, scopeToken AuthorScope) (
@@ -26,7 +26,7 @@ func setUpAuthorTrust(t *testing.T, scopeToken AuthorScope) (
 	ctrl := &authorTrustController{}
 	sut := buildWithFx[source.Source[AuthorScope, domain.TrustLevel]](t,
 		provideAuthorTrust(),
-		fx.Supply(fakesource.Producing(t, scopeToken, &ctrl.profile, &ctrl.profileErr)),
+		fx.Supply(fakesource.Producing(t, scopeToken, &ctrl.risk, &ctrl.riskErr)),
 	)
 	return sut, ctrl
 }
@@ -34,51 +34,23 @@ func setUpAuthorTrust(t *testing.T, scopeToken AuthorScope) (
 func TestAuthorTrustSource_derivesTrustLevel(t *testing.T) {
 	scopeToken := opaqueAuthorScope{}
 	cases := []struct {
-		name    string
-		profile domain.AuthorProfile
-		want    domain.TrustLevel
+		name string
+		risk domain.AuthorRiskScore
+		want domain.TrustLevel
 	}{
-		{
-			name:    "untrusted with 2 recent incidents despite tenure and training",
-			profile: domain.AuthorProfile{TenureDays: 1000, SecurityTrained: true, RecentIncidents: 2},
-			want:    domain.TrustUntrusted,
-		},
-		{
-			name:    "maintainer at exact 365d boundary",
-			profile: domain.AuthorProfile{TenureDays: 365, SecurityTrained: true, RecentIncidents: 0},
-			want:    domain.TrustMaintainer,
-		},
-		{
-			name:    "trusted at 364d (one day below maintainer)",
-			profile: domain.AuthorProfile{TenureDays: 364, SecurityTrained: true, RecentIncidents: 0},
-			want:    domain.TrustTrusted,
-		},
-		{
-			name:    "trusted at exact 90d boundary",
-			profile: domain.AuthorProfile{TenureDays: 90, SecurityTrained: true, RecentIncidents: 0},
-			want:    domain.TrustTrusted,
-		},
-		{
-			name:    "standard at 89d (below trusted)",
-			profile: domain.AuthorProfile{TenureDays: 89, SecurityTrained: true, RecentIncidents: 0},
-			want:    domain.TrustStandard,
-		},
-		{
-			name:    "standard when tenured but not security trained",
-			profile: domain.AuthorProfile{TenureDays: 500, SecurityTrained: false, RecentIncidents: 0},
-			want:    domain.TrustStandard,
-		},
-		{
-			name:    "standard when tenured and trained with 1 recent incident",
-			profile: domain.AuthorProfile{TenureDays: 500, SecurityTrained: true, RecentIncidents: 1},
-			want:    domain.TrustStandard,
-		},
+		{"maintainer at 0", 0, domain.TrustMaintainer},
+		{"trusted at 1", 1, domain.TrustTrusted},
+		{"trusted at exact 15 boundary", 15, domain.TrustTrusted},
+		{"standard at 16", 16, domain.TrustStandard},
+		{"standard at 79", 79, domain.TrustStandard},
+		{"untrusted at exact 80 boundary", 80, domain.TrustUntrusted},
+		{"untrusted at 100", 100, domain.TrustUntrusted},
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			sut, ctrl := setUpAuthorTrust(t, scopeToken)
-			ctrl.profile = tc.profile
+			ctrl.risk = tc.risk
 
 			ctx := scope.Enter(t.Context(), scopeToken)
 			got, err := sut(ctx, scopeToken)
@@ -92,11 +64,11 @@ func TestAuthorTrustSource_derivesTrustLevel(t *testing.T) {
 	}
 }
 
-func TestAuthorTrustSource_propagatesUpstreamProfileError(t *testing.T) {
+func TestAuthorTrustSource_propagatesUpstreamRiskScoreError(t *testing.T) {
 	scopeToken := opaqueAuthorScope{}
 	sut, ctrl := setUpAuthorTrust(t, scopeToken)
-	boom := errors.New("profile failed")
-	ctrl.profileErr = boom
+	boom := errors.New("risk score failed")
+	ctrl.riskErr = boom
 
 	ctx := scope.Enter(t.Context(), scopeToken)
 	if _, err := sut(ctx, scopeToken); !errors.Is(err, boom) {

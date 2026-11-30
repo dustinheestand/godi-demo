@@ -18,26 +18,26 @@ func provideAuthorTrust() fx.Option {
 type authorTrustModule struct {
 	fx.In
 
-	Profile source.Source[AuthorScope, domain.AuthorProfile]
+	Risk source.Source[AuthorScope, domain.AuthorRiskScore]
 }
 
 func (m authorTrustModule) produce(ctx context.Context, s AuthorScope) (domain.TrustLevel, error) {
-	p, err := m.Profile(ctx, s)
+	risk, err := m.Risk(ctx, s)
 	if err != nil {
 		return domain.TrustUntrusted, fmt.Errorf("producing authorTrust: %w", err)
 	}
-	return deriveTrustLevel(p), nil
+	return deriveTrustLevel(risk), nil
 }
 
-func deriveTrustLevel(p domain.AuthorProfile) domain.TrustLevel {
-	if p.RecentIncidents >= 2 {
+func deriveTrustLevel(risk domain.AuthorRiskScore) domain.TrustLevel {
+	switch {
+	case risk >= 80:
 		return domain.TrustUntrusted
-	}
-	if p.TenureDays >= 365 && p.SecurityTrained && p.RecentIncidents == 0 {
+	case risk == 0:
 		return domain.TrustMaintainer
-	}
-	if p.TenureDays >= 90 && p.SecurityTrained && p.RecentIncidents == 0 {
+	case risk <= 15:
 		return domain.TrustTrusted
+	default:
+		return domain.TrustStandard
 	}
-	return domain.TrustStandard
 }

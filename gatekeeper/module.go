@@ -57,6 +57,7 @@ func ServiceModule() fx.Option {
 	return fx.Options(
 		boundaryInputsModule(),
 		provideAuthorProfile(),
+		provideAuthorRiskScore(),
 		provideAuthorTrust(),
 		provideArtifactRecord(),
 		provideVulnReport(),
