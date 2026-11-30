@@ -24,6 +24,7 @@ type Store interface {
 	GetVulnReport(ctx context.Context, digest string) (domain.VulnReport, error)
 	GetCommit(ctx context.Context, sha domain.CommitSHA) (domain.CommitRecord, error)
 	GetAuthorByEmail(ctx context.Context, email string) (domain.AuthorHandle, error)
+	GetTicketEnv(ctx context.Context, ticketID domain.TicketID) (domain.Environment, error)
 }
 
 // Registry is a stateful collaborator wrapping a Store backend.
@@ -67,24 +68,33 @@ func (r *Registry) LookupAuthorByEmail(ctx context.Context, email string) (domai
 	return r.Store.GetAuthorByEmail(ctx, email)
 }
 
+func (r *Registry) LookupTicketEnv(ctx context.Context, ticketID domain.TicketID) (domain.Environment, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	return r.Store.GetTicketEnv(ctx, ticketID)
+}
+
 // MemoryStore is an in-memory Store implementation suitable for demos and
 // standalone local runs.
 type MemoryStore struct {
-	mu        sync.RWMutex
-	authors   map[domain.AuthorHandle]domain.AuthorProfile
-	artifacts map[domain.ArtifactID]domain.ArtifactRecord
-	vulns     map[string]domain.VulnReport
-	commits   map[domain.CommitSHA]domain.CommitRecord
-	emails    map[string]domain.AuthorHandle
+	mu           sync.RWMutex
+	authors      map[domain.AuthorHandle]domain.AuthorProfile
+	artifacts    map[domain.ArtifactID]domain.ArtifactRecord
+	vulns        map[string]domain.VulnReport
+	commits      map[domain.CommitSHA]domain.CommitRecord
+	emails       map[string]domain.AuthorHandle
+	ticketRoutes map[domain.TicketID]domain.Environment
 }
 
 func NewMemoryStore() *MemoryStore {
 	return &MemoryStore{
-		authors:   make(map[domain.AuthorHandle]domain.AuthorProfile),
-		artifacts: make(map[domain.ArtifactID]domain.ArtifactRecord),
-		vulns:     make(map[string]domain.VulnReport),
-		commits:   make(map[domain.CommitSHA]domain.CommitRecord),
-		emails:    make(map[string]domain.AuthorHandle),
+		authors:      make(map[domain.AuthorHandle]domain.AuthorProfile),
+		artifacts:    make(map[domain.ArtifactID]domain.ArtifactRecord),
+		vulns:        make(map[string]domain.VulnReport),
+		commits:      make(map[domain.CommitSHA]domain.CommitRecord),
+		emails:       make(map[string]domain.AuthorHandle),
+		ticketRoutes: make(map[domain.TicketID]domain.Environment),
 	}
 }
 
@@ -115,6 +125,12 @@ func (s *MemoryStore) PutCommit(c domain.CommitRecord) {
 func (s *MemoryStore) PutEmail(email string, handle domain.AuthorHandle) {
 	s.mu.Lock()
 	s.emails[email] = handle
+	s.mu.Unlock()
+}
+
+func (s *MemoryStore) PutTicketRoute(ticketID domain.TicketID, env domain.Environment) {
+	s.mu.Lock()
+	s.ticketRoutes[ticketID] = env
 	s.mu.Unlock()
 }
 
@@ -166,4 +182,14 @@ func (s *MemoryStore) GetAuthorByEmail(_ context.Context, email string) (domain.
 		return "", fmt.Errorf("%w: email %q", ErrNotFound, email)
 	}
 	return h, nil
+}
+
+func (s *MemoryStore) GetTicketEnv(_ context.Context, ticketID domain.TicketID) (domain.Environment, error) {
+	s.mu.RLock()
+	env, ok := s.ticketRoutes[ticketID]
+	s.mu.RUnlock()
+	if !ok {
+		return "", fmt.Errorf("%w: ticket route %q", ErrNotFound, ticketID)
+	}
+	return env, nil
 }

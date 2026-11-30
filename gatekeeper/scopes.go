@@ -37,14 +37,27 @@ type SyncAuthorScope interface {
 }
 
 // GateScope composes AuthorScope with the additional inputs required by
-// release-gate evaluation.
+// release-gate evaluation. Environment may be supplied either synchronously
+// (by implementing SyncEnvironmentScope) or lazily via an async module
+// registered with fxscope.ProvideCase[GateScope].
 type GateScope interface {
 	AuthorScope
 	ArtifactIDs() []domain.ArtifactID
+}
+
+// SyncEnvironmentScope is implemented by gate scopes that already carry their
+// target Environment synchronously in memory (zero adapter wiring required).
+type SyncEnvironmentScope interface {
+	GateScope
 	Environment() domain.Environment
 }
 
-// DryRunScope adapts DryRunRequest to SyncAuthorScope and GateScope.
+// RequestedEnv distinguishes the raw optional Destination.Env field on
+// PromoteRequest from the resolved domain.Environment consumed by downstream
+// policy modules.
+type RequestedEnv domain.Environment
+
+// DryRunScope adapts DryRunRequest to SyncAuthorScope and SyncEnvironmentScope.
 type DryRunScope struct {
 	Req domain.DryRunRequest
 }
@@ -56,6 +69,10 @@ func (s DryRunScope) ArtifactIDs() []domain.ArtifactID  { return s.Req.Change.Ar
 func (s DryRunScope) Environment() domain.Environment   { return s.Req.TargetTrack }
 
 // PromoteScope adapts PromoteRequest to SyncAuthorScope and GateScope.
+// Unlike DryRunScope and CommitPromoteScope, it does NOT implement
+// SyncEnvironmentScope—its target Environment is derived lazily by
+// promoteEnvModule (returning RequestedEnv when set, or looking up the
+// ticket's route in Registry when empty).
 type PromoteScope struct {
 	Req domain.PromoteRequest
 }
@@ -64,7 +81,6 @@ func (PromoteScope) ThisIsAScope()                       {}
 func (PromoteScope) IsAuthorScope()                      {}
 func (s PromoteScope) AuthorHandle() domain.AuthorHandle { return s.Req.Release.Metadata.Initiator }
 func (s PromoteScope) ArtifactIDs() []domain.ArtifactID  { return s.Req.Release.Bundle.Refs }
-func (s PromoteScope) Environment() domain.Environment   { return s.Req.Destination.Env }
 
 // CommitPromoteScope wraps CommitPromoteRequest. Notice that unlike DryRunScope
 // and PromoteScope, it does NOT implement SyncAuthorScope—its AuthorHandle is
@@ -81,13 +97,13 @@ func (s CommitPromoteScope) Environment() domain.Environment  { return s.Req.Env
 // Compile-time interface assertions verify that each concrete scope satisfies
 // its intended sync boundary interfaces.
 var (
-	_ SyncAuthorScope = DryRunScope{}
-	_ GateScope       = DryRunScope{}
+	_ SyncAuthorScope      = DryRunScope{}
+	_ SyncEnvironmentScope = DryRunScope{}
 
 	_ SyncAuthorScope = PromoteScope{}
 	_ GateScope       = PromoteScope{}
 
-	_ GateScope = CommitPromoteScope{}
+	_ SyncEnvironmentScope = CommitPromoteScope{}
 )
 
 // ArtifactScope is a concrete per-artifact sub-scope holding Parent directly
@@ -102,12 +118,8 @@ func (ArtifactScope) ThisIsAScope() {}
 func boundaryInputsModule() fx.Option {
 	return fx.Options(
 		fxscope.Dispatch[AuthorScope](SyncAuthorScope.AuthorHandle),
+		fxscope.Dispatch[GateScope](SyncEnvironmentScope.Environment),
 		fx.Provide(
-			func() source.Source[GateScope, domain.Environment] {
-				return func(_ context.Context, s GateScope) (domain.Environment, error) {
-					return s.Environment(), nil
-				}
-			},
 			func() source.Source[GateScope, []domain.ArtifactID] {
 				return func(_ context.Context, s GateScope) ([]domain.ArtifactID, error) {
 					return s.ArtifactIDs(), nil
@@ -121,6 +133,16 @@ func boundaryInputsModule() fx.Option {
 			func() source.Source[CommitPromoteScope, domain.CommitSHA] {
 				return func(_ context.Context, s CommitPromoteScope) (domain.CommitSHA, error) {
 					return s.Req.CommitSHA, nil
+				}
+			},
+			func() source.Source[PromoteScope, RequestedEnv] {
+				return func(_ context.Context, s PromoteScope) (RequestedEnv, error) {
+					return RequestedEnv(s.Req.Destination.Env), nil
+				}
+			},
+			func() source.Source[PromoteScope, domain.TicketID] {
+				return func(_ context.Context, s PromoteScope) (domain.TicketID, error) {
+					return s.Req.Release.Metadata.TicketID, nil
 				}
 			},
 		),

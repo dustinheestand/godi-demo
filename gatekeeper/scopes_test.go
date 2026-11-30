@@ -19,12 +19,26 @@ type unhandledAuthorScope struct{}
 func (unhandledAuthorScope) ThisIsAScope()  {}
 func (unhandledAuthorScope) IsAuthorScope() {}
 
+type unhandledGateScope struct{}
+
+func (unhandledGateScope) ThisIsAScope()                    {}
+func (unhandledGateScope) IsAuthorScope()                   {}
+func (unhandledGateScope) ArtifactIDs() []domain.ArtifactID { return nil }
+
 type stubCommitAuthorModule struct {
 	fx.In
 }
 
 func (stubCommitAuthorModule) produce(_ context.Context, _ CommitPromoteScope) (domain.AuthorHandle, error) {
 	return "carol", nil
+}
+
+type stubPromoteEnvModule struct {
+	fx.In
+}
+
+func (stubPromoteEnvModule) produce(_ context.Context, _ PromoteScope) (domain.Environment, error) {
+	return domain.EnvProd, nil
 }
 
 func TestBoundaryAuthorHandle_routesSyncScopes(t *testing.T) {
@@ -89,7 +103,7 @@ func TestBoundaryAuthorHandle_unhandledScopeReturnsError(t *testing.T) {
 	}
 }
 
-func TestBoundaryEnvironment_extractsFromGateScopes(t *testing.T) {
+func TestBoundaryEnvironment_routesSyncScopes(t *testing.T) {
 	cases := []struct {
 		name       string
 		scopeToken GateScope
@@ -99,11 +113,6 @@ func TestBoundaryEnvironment_extractsFromGateScopes(t *testing.T) {
 			name:       "DryRunScope",
 			scopeToken: DryRunScope{Req: domain.DryRunRequest{TargetTrack: domain.EnvStaging}},
 			want:       domain.EnvStaging,
-		},
-		{
-			name:       "PromoteScope",
-			scopeToken: PromoteScope{Req: domain.PromoteRequest{Destination: domain.TargetDestination{Env: domain.EnvProd}}},
-			want:       domain.EnvProd,
 		},
 		{
 			name:       "CommitPromoteScope",
@@ -124,6 +133,31 @@ func TestBoundaryEnvironment_extractsFromGateScopes(t *testing.T) {
 				t.Fatalf("Environment mismatch (-want +got):\n%s", diff)
 			}
 		})
+	}
+}
+
+func TestBoundaryEnvironment_routesRegisteredAsyncCase(t *testing.T) {
+	sut := buildWithFx[source.Source[GateScope, domain.Environment]](t,
+		boundaryInputsModule(),
+		fxscope.ProvideCase[GateScope](stubPromoteEnvModule.produce),
+	)
+
+	scopeToken := PromoteScope{}
+	ctx := scope.Enter(t.Context(), scopeToken)
+	got, err := sut(ctx, scopeToken)
+	if err != nil {
+		t.Fatalf("sut: %v", err)
+	}
+	if diff := cmp.Diff(domain.EnvProd, got); diff != "" {
+		t.Fatalf("Environment mismatch (-want +got):\n%s", diff)
+	}
+}
+
+func TestBoundaryEnvironment_unhandledScopeReturnsError(t *testing.T) {
+	sut := buildWithFx[source.Source[GateScope, domain.Environment]](t, boundaryInputsModule())
+
+	if _, err := sut(t.Context(), unhandledGateScope{}); !errors.Is(err, scope.ErrUnhandledScope) {
+		t.Fatalf("got err %v, want ErrUnhandledScope", err)
 	}
 }
 
@@ -192,5 +226,35 @@ func TestBoundaryCommitSHA_extractsFromCommitPromoteScope(t *testing.T) {
 	}
 	if diff := cmp.Diff(domain.CommitSHA("sha1"), got); diff != "" {
 		t.Fatalf("CommitSHA mismatch (-want +got):\n%s", diff)
+	}
+}
+
+func TestBoundaryRequestedEnv_extractsFromPromoteScope(t *testing.T) {
+	sut := buildWithFx[source.Source[PromoteScope, RequestedEnv]](t, boundaryInputsModule())
+
+	got, err := sut(t.Context(), PromoteScope{
+		Req: domain.PromoteRequest{Destination: domain.TargetDestination{Env: domain.EnvStaging}},
+	})
+	if err != nil {
+		t.Fatalf("sut: %v", err)
+	}
+	if diff := cmp.Diff(RequestedEnv(domain.EnvStaging), got); diff != "" {
+		t.Fatalf("RequestedEnv mismatch (-want +got):\n%s", diff)
+	}
+}
+
+func TestBoundaryTicketID_extractsFromPromoteScope(t *testing.T) {
+	sut := buildWithFx[source.Source[PromoteScope, domain.TicketID]](t, boundaryInputsModule())
+
+	got, err := sut(t.Context(), PromoteScope{
+		Req: domain.PromoteRequest{
+			Release: domain.ReleaseEnvelope{Metadata: domain.ReleaseMeta{TicketID: "REL-1"}},
+		},
+	})
+	if err != nil {
+		t.Fatalf("sut: %v", err)
+	}
+	if diff := cmp.Diff(domain.TicketID("REL-1"), got); diff != "" {
+		t.Fatalf("TicketID mismatch (-want +got):\n%s", diff)
 	}
 }

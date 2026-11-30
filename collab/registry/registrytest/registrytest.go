@@ -28,14 +28,16 @@ func New(t testing.TB) (*registry.Registry, *Controller) {
 func (c *Controller) SeedAuthor(p domain.AuthorProfile)             { c.store.mem.PutAuthor(p) }
 func (c *Controller) SeedArtifact(a domain.ArtifactRecord)          { c.store.mem.PutArtifact(a) }
 func (c *Controller) SeedVulnReport(d string, r domain.VulnReport)  { c.store.mem.PutVulnReport(d, r) }
-func (c *Controller) SeedCommit(rec domain.CommitRecord)            { c.store.mem.PutCommit(rec) }
-func (c *Controller) SeedEmail(email string, h domain.AuthorHandle) { c.store.mem.PutEmail(email, h) }
+func (c *Controller) SeedCommit(rec domain.CommitRecord)                     { c.store.mem.PutCommit(rec) }
+func (c *Controller) SeedEmail(email string, h domain.AuthorHandle)          { c.store.mem.PutEmail(email, h) }
+func (c *Controller) SeedTicketRoute(id domain.TicketID, e domain.Environment) { c.store.mem.PutTicketRoute(id, e) }
 
-func (c *Controller) FailAuthorLookups(err error)   { c.store.authors.setErr(err) }
-func (c *Controller) FailArtifactLookups(err error) { c.store.artifacts.setErr(err) }
-func (c *Controller) FailVulnLookups(err error)     { c.store.vulns.setErr(err) }
-func (c *Controller) FailCommitLookups(err error)   { c.store.commits.setErr(err) }
-func (c *Controller) FailEmailLookups(err error)    { c.store.emails.setErr(err) }
+func (c *Controller) FailAuthorLookups(err error)      { c.store.authors.setErr(err) }
+func (c *Controller) FailArtifactLookups(err error)    { c.store.artifacts.setErr(err) }
+func (c *Controller) FailVulnLookups(err error)        { c.store.vulns.setErr(err) }
+func (c *Controller) FailCommitLookups(err error)      { c.store.commits.setErr(err) }
+func (c *Controller) FailEmailLookups(err error)       { c.store.emails.setErr(err) }
+func (c *Controller) FailTicketRouteLookups(err error) { c.store.ticketRoutes.setErr(err) }
 
 func (c *Controller) SetLookupDelay(d time.Duration) {
 	c.store.mu.Lock()
@@ -47,9 +49,12 @@ func (c *Controller) AuthorLookupCount(h domain.AuthorHandle) int { return c.sto
 func (c *Controller) ArtifactLookupCount(id domain.ArtifactID) int {
 	return c.store.artifacts.count(id)
 }
-func (c *Controller) VulnLookupCount(digest string) int   { return c.store.vulns.count(digest) }
+func (c *Controller) VulnLookupCount(digest string) int          { return c.store.vulns.count(digest) }
 func (c *Controller) CommitLookupCount(sha domain.CommitSHA) int { return c.store.commits.count(sha) }
-func (c *Controller) EmailLookupCount(email string) int   { return c.store.emails.count(email) }
+func (c *Controller) EmailLookupCount(email string) int          { return c.store.emails.count(email) }
+func (c *Controller) TicketRouteLookupCount(id domain.TicketID) int {
+	return c.store.ticketRoutes.count(id)
+}
 
 type lookupTracker[K comparable] struct {
 	mu     sync.Mutex
@@ -87,21 +92,23 @@ type testStore struct {
 	mu    sync.Mutex
 	delay time.Duration
 
-	authors   *lookupTracker[domain.AuthorHandle]
-	artifacts *lookupTracker[domain.ArtifactID]
-	vulns     *lookupTracker[string]
-	commits   *lookupTracker[domain.CommitSHA]
-	emails    *lookupTracker[string]
+	authors      *lookupTracker[domain.AuthorHandle]
+	artifacts    *lookupTracker[domain.ArtifactID]
+	vulns        *lookupTracker[string]
+	commits      *lookupTracker[domain.CommitSHA]
+	emails       *lookupTracker[string]
+	ticketRoutes *lookupTracker[domain.TicketID]
 }
 
 func newTestStore() *testStore {
 	return &testStore{
-		mem:       registry.NewMemoryStore(),
-		authors:   newLookupTracker[domain.AuthorHandle](),
-		artifacts: newLookupTracker[domain.ArtifactID](),
-		vulns:     newLookupTracker[string](),
-		commits:   newLookupTracker[domain.CommitSHA](),
-		emails:    newLookupTracker[string](),
+		mem:          registry.NewMemoryStore(),
+		authors:      newLookupTracker[domain.AuthorHandle](),
+		artifacts:    newLookupTracker[domain.ArtifactID](),
+		vulns:        newLookupTracker[string](),
+		commits:      newLookupTracker[domain.CommitSHA](),
+		emails:       newLookupTracker[string](),
+		ticketRoutes: newLookupTracker[domain.TicketID](),
 	}
 }
 
@@ -157,4 +164,8 @@ func (s *testStore) GetCommit(ctx context.Context, sha domain.CommitSHA) (domain
 
 func (s *testStore) GetAuthorByEmail(ctx context.Context, email string) (domain.AuthorHandle, error) {
 	return lookup(ctx, s, s.emails, email, s.mem.GetAuthorByEmail)
+}
+
+func (s *testStore) GetTicketEnv(ctx context.Context, ticketID domain.TicketID) (domain.Environment, error) {
+	return lookup(ctx, s, s.ticketRoutes, ticketID, s.mem.GetTicketEnv)
 }

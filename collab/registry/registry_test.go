@@ -24,6 +24,7 @@ func TestRegistry_looksUpSeededRecords(t *testing.T) {
 	mem.PutVulnReport("sha256:1", wantVuln)
 	mem.PutCommit(wantCommit)
 	mem.PutEmail("alice@example.com", "alice")
+	mem.PutTicketRoute("REL-1", domain.EnvProd)
 
 	reg := &Registry{Store: mem}
 
@@ -66,6 +67,14 @@ func TestRegistry_looksUpSeededRecords(t *testing.T) {
 	if diff := cmp.Diff(domain.AuthorHandle("alice"), gotHandle); diff != "" {
 		t.Fatalf("AuthorHandle mismatch (-want +got):\n%s", diff)
 	}
+
+	gotEnv, err := reg.LookupTicketEnv(t.Context(), "REL-1")
+	if err != nil {
+		t.Fatalf("LookupTicketEnv: %v", err)
+	}
+	if diff := cmp.Diff(domain.EnvProd, gotEnv); diff != "" {
+		t.Fatalf("Environment mismatch (-want +got):\n%s", diff)
+	}
 }
 
 func TestRegistry_missingKeysReturnErrNotFound(t *testing.T) {
@@ -85,6 +94,9 @@ func TestRegistry_missingKeysReturnErrNotFound(t *testing.T) {
 	}
 	if _, err := reg.LookupAuthorByEmail(t.Context(), "missing"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("LookupAuthorByEmail got err %v, want ErrNotFound", err)
+	}
+	if _, err := reg.LookupTicketEnv(t.Context(), "missing"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("LookupTicketEnv got err %v, want ErrNotFound", err)
 	}
 }
 
@@ -107,5 +119,8 @@ func TestRegistry_cancelledContextShortCircuits(t *testing.T) {
 	}
 	if _, err := reg.LookupAuthorByEmail(canceledCtx, "alice@example.com"); !errors.Is(err, context.Canceled) {
 		t.Fatalf("LookupAuthorByEmail got err %v, want context.Canceled", err)
+	}
+	if _, err := reg.LookupTicketEnv(canceledCtx, "REL-1"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("LookupTicketEnv got err %v, want context.Canceled", err)
 	}
 }
