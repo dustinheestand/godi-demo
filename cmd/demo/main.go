@@ -28,7 +28,15 @@ func main() {
 	)
 	app := fx.New(
 		fx.NopLogger,
-		fx.Supply(reg, led, clk, gatekeeper.FreshnessConfig{MaxProdAge: 24 * time.Hour}),
+		fx.Supply(
+			reg, led, clk,
+			gatekeeper.FreshnessConfig{MaxProdAge: 24 * time.Hour},
+			gatekeeper.FreezeWindowConfig{
+				Start:  now.Add(-1 * time.Hour),
+				End:    now.Add(3 * time.Hour),
+				Reason: "holiday prod freeze",
+			},
+		),
 		auth.Module(),
 		clock.Module(),
 		gatekeeper.ServiceModule(),
@@ -40,37 +48,39 @@ func main() {
 	}
 	defer func() { _ = app.Stop(ctx) }()
 
-	callerCtx := auth.WithCaller(ctx, domain.Caller{Subject: "releng-bot", Team: "release", IsBot: true})
+	releaseCtx := auth.WithCaller(ctx, domain.Caller{Subject: "releng-bot", Team: "release", IsBot: true})
+	oncallCtx := auth.WithCaller(ctx, domain.Caller{Subject: "sre-alice", Team: "oncall"})
 	artifacts := []domain.ArtifactID{"api@v2.4.0", "worker@v2.4.0", "web@v2.4.0"}
 
-	// RPC 1: DryRunEvaluate (sync AuthorScope: Change.Author)
-	dryResp, err := dryRun.Handle(callerCtx, domain.DryRunRequest{
+	// RPC 1: DryRunEvaluate (sync AuthorScope + sync Environment; blocked in prod by active freeze window)
+	dryResp, err := dryRun.Handle(releaseCtx, domain.DryRunRequest{
 		Change:      domain.ChangeSpec{Author: "alice", Artifacts: artifacts},
 		TargetTrack: domain.EnvProd,
 	})
 	if err != nil {
 		log.Fatalf("dryRun: %v", err)
 	}
-	fmt.Printf("DryRunEvaluate  -> allowed=%v trust=%s artifacts=%d ledgerRecords=%d\n",
-		dryResp.Decision.Allowed, dryResp.Decision.InitiatorTrust, len(dryResp.Decision.Assessments), len(led.ListPromotions()))
+	fmt.Printf("DryRunEvaluate  -> allowed=%v env=%s trust=%s blockers=%d ledgerRecords=%d\n",
+		dryResp.Decision.Allowed, dryResp.Decision.TargetEnv, dryResp.Decision.InitiatorTrust,
+		len(dryResp.Decision.BlockingReasons), len(led.ListPromotions()))
 
-	// RPC 2: PromoteRelease (sync AuthorScope: Release.Metadata.Initiator)
-	promResp, err := promote.Handle(callerCtx, domain.PromoteRequest{
+	// RPC 2: PromoteRelease (sync AuthorScope + lazy async Environment routed via ticket REL-9001 -> staging)
+	promResp, err := promote.Handle(releaseCtx, domain.PromoteRequest{
 		Release: domain.ReleaseEnvelope{
 			Metadata: domain.ReleaseMeta{Initiator: "alice", TicketID: "REL-9001"},
 			Bundle:   domain.ArtifactBundle{Refs: artifacts},
 		},
-		Destination: domain.TargetDestination{Env: domain.EnvStaging},
+		Destination: domain.TargetDestination{}, // empty Env -> resolved lazily from ticket routing table
 	})
 	if err != nil {
 		log.Fatalf("promote: %v", err)
 	}
-	fmt.Printf("PromoteRelease  -> allowed=%v env=%s receipt=%s version=%d\n",
+	fmt.Printf("PromoteRelease  -> allowed=%v env=%s (ticket-routed) receipt=%s version=%d\n",
 		promResp.Decision.Allowed, promResp.Receipt.Env, promResp.Receipt.PromotionID, promResp.Receipt.LedgerVersion)
 
-	// RPC 3: CommitPromote (async AuthorScope: CommitSHA -> CommitRecord -> AuthorEmail -> AuthorHandle)
+	// RPC 3: CommitPromote (lazy async AuthorScope + oncall maintainer freeze-window override in prod)
 	rec := scope.NewRecorder()
-	ciResp, err := commitPromote.Handle(scope.WithTracer(callerCtx, rec), domain.CommitPromoteRequest{
+	ciResp, err := commitPromote.Handle(scope.WithTracer(oncallCtx, rec), domain.CommitPromoteRequest{
 		CommitSHA: "deadbeef",
 		Artifacts: artifacts,
 		Env:       domain.EnvProd,
@@ -79,10 +89,10 @@ func main() {
 	if err != nil {
 		log.Fatalf("commitPromote: %v", err)
 	}
-	fmt.Printf("CommitPromote   -> allowed=%v env=%s resolvedAuthor=%s receipt=%s version=%d\n\n",
+	fmt.Printf("CommitPromote   -> allowed=%v env=%s (oncall override) resolvedAuthor=%s receipt=%s version=%d\n\n",
 		ciResp.Decision.Allowed, ciResp.Receipt.Env, ciResp.Decision.Initiator, ciResp.Receipt.PromotionID, ciResp.Receipt.LedgerVersion)
 
-	fmt.Println("CommitPromote DAG trace (3 artifacts x 5 policy plugins + lazy async author resolution):")
+	fmt.Println("CommitPromote DAG trace (3 artifacts x 7 policy plugins + lazy async author resolution):")
 	fmt.Print(rec.FormatSummary())
 }
 
@@ -106,6 +116,7 @@ func seedCollaborators(now time.Time) (*registry.Registry, *ledger.Ledger, *cloc
 	mem := registry.NewMemoryStore()
 	mem.PutCommit(domain.CommitRecord{SHA: "deadbeef", AuthorEmail: "alice@example.com"})
 	mem.PutEmail("alice@example.com", "alice")
+	mem.PutTicketRoute("REL-9001", domain.EnvStaging)
 	mem.PutAuthor(domain.AuthorProfile{
 		Handle:          "alice",
 		TenureDays:      520,
