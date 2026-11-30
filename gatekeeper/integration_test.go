@@ -60,7 +60,7 @@ func TestIntegration_FlatFxReplaceAndMultiInstancePlugins(t *testing.T) {
 		clock.Module(),
 		ServiceModule(),
 		customNoSnapshotPlugin(),
-		fx.Replace(source.Const[AuthorScope](domain.TrustMaintainer)),
+		fx.Replace(source.Const[AuthorScope](domain.AuthorRiskScore(0))),
 		fx.Populate(&promote),
 	)
 	app.RequireStart()
@@ -115,7 +115,7 @@ func TestIntegration_FlatFxReplaceAndMultiInstancePlugins(t *testing.T) {
 		t.Fatalf("PromoteResponse mismatch (-want +got):\n%s", diff)
 	}
 	if regCtrl.AuthorLookupCount("alice") != 0 {
-		t.Fatalf("expected 0 author lookups when TrustLevel overridden, got %d", regCtrl.AuthorLookupCount("alice"))
+		t.Fatalf("expected 0 author lookups when AuthorRiskScore overridden, got %d", regCtrl.AuthorLookupCount("alice"))
 	}
 	if diff := cmp.Diff([]domain.PromotionReceipt{wantReceipt}, ledCtrl.RecordedPromotions()); diff != "" {
 		t.Fatalf("RecordedPromotions mismatch (-want +got):\n%s", diff)

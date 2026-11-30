@@ -309,7 +309,7 @@ func TestFreezeWindowPolicy_integrationBlocksProdPromotion(t *testing.T) {
 		auth.Module(),
 		clock.Module(),
 		ServiceModule(),
-		fx.Replace(source.Const[AuthorScope](domain.TrustMaintainer)),
+		fx.Replace(source.Const[AuthorScope](domain.AuthorRiskScore(0))),
 		fx.Populate(&promote),
 	)
 	app.RequireStart()
